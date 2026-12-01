@@ -7,7 +7,7 @@
 ![Trino](https://img.shields.io/badge/Trino-483-DD00A1?logo=trino&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 
-End-to-end data lake for NYC taxi trips and weather: **~292M trips per year**, Medallion layers on MinIO,
+End-to-end data lake for NYC taxi trips and weather: **292M trips per year**, Medallion layers on MinIO,
 orchestrated by Airflow, transformed by dbt + DuckDB, served through Trino and Superset. Everything runs
 from a fresh clone with `docker compose up`, and every push to `main` is linted, built, tested and deployed.
 
@@ -18,7 +18,7 @@ from a fresh clone with `docker compose up`, and every push to `main` is linted,
 
 | | Result |
 |---|---|
-| **Spark → dbt + DuckDB migration** | A new month goes from ~40 min to **5 min (8x)**; a full rebuild from 39.5 to 13.5 min |
+| **Spark → dbt + DuckDB migration** | A new month goes from 40 min to **5 min (8x)**; a full rebuild from 39.5 to 13.5 min |
 | **Memory** | Processing limit from 13.5 GB (Spark cluster + driver) to **4 GB**, flat no matter how much history the lake holds |
 | **Correctness** | Reconciled against the Spark output: identical row counts in every table, **1 trip out of 292M** differs (a DST edge case where DuckDB is the correct one) |
 | **Data quality gates** | Raw files, staging and marts are tested by dbt; a table only reaches the catalog and the dashboards if its tests pass |
