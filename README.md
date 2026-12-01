@@ -1,26 +1,50 @@
 # NYC Taxi Data Pipeline
 
-Data engineering pipeline that ingests, processes, and serves NYC taxi trip records and daily weather data into a local Data Lake.
+[![CI](https://github.com/vitorbina/nyc-taxi/actions/workflows/ci.yml/badge.svg)](https://github.com/vitorbina/nyc-taxi/actions/workflows/ci.yml)
+![Airflow](https://img.shields.io/badge/Airflow-3.1-017CEE?logo=apacheairflow&logoColor=white)
+![dbt](https://img.shields.io/badge/dbt-1.12-FF694B?logo=dbt&logoColor=white)
+![DuckDB](https://img.shields.io/badge/DuckDB-1.5-FFF000?logo=duckdb&logoColor=black)
+![Trino](https://img.shields.io/badge/Trino-483-DD00A1?logo=trino&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 
-Medallion architecture (raw → staging → final) with Airflow orchestrating, dbt + DuckDB transforming via SQL, MinIO as storage, Hive Metastore as the catalog, and Trino + Superset as the consumption layer.
+End-to-end data lake for NYC taxi trips and weather: **~292M trips per year**, Medallion layers on MinIO,
+orchestrated by Airflow, transformed by dbt + DuckDB, served through Trino and Superset. Everything runs
+from a fresh clone with `docker compose up`, and every push to `main` is linted, built, tested and deployed.
+
+<!-- TODO: add a Superset dashboard screenshot at docs/img/dashboard.png and uncomment:
+![NYC Taxi dashboard in Superset](docs/img/dashboard.png) -->
+
+## Highlights
+
+| | Result |
+|---|---|
+| **Spark → dbt + DuckDB migration** | A new month goes from ~40 min to **5 min (8x)**; a full rebuild from 39.5 to 13.5 min |
+| **Memory** | Processing limit from 13.5 GB (Spark cluster + driver) to **4 GB**, flat no matter how much history the lake holds |
+| **Correctness** | Reconciled against the Spark output: identical row counts in every table, **1 trip out of 292M** differs (a DST edge case where DuckDB is the correct one) |
+| **Data quality gates** | Raw files, staging and marts are tested by dbt; a table only reaches the catalog and the dashboards if its tests pass |
+| **Incremental by month** | Each run rebuilds only the months whose source changed, with a full refresh still available |
+| **CI/CD** | GitHub Actions runs Ruff, builds every image and checks DAGs + dbt inside the built image; only a green CI deploys (Dokploy API) |
+| **Access control** | `data_engineer` and `analyst` personas across Airflow, Superset and MinIO |
+
+Full benchmark and methodology: [Spark → dbt + DuckDB](#spark--dbt--duckdb).
 
 ## Architecture
 
+```mermaid
+flowchart LR
+    SRC["NYC TLC trips<br/>Open-Meteo weather"] -->|Airflow ingestion| RAW[("Raw<br/>MinIO")]
+    RAW -->|"dbt + DuckDB<br/>+ source tests"| STG[("Staging<br/>MinIO")]
+    STG -->|"dbt + DuckDB<br/>+ model tests"| FIN[("Final<br/>MinIO")]
+    FIN --> HMS["Hive Metastore"]
+    HMS --> TRINO["Trino"]
+    TRINO --> BI["Superset dashboards"]
 ```
-Sources (NYC TLC, Open-Meteo)
-  ↓
-Raw (MinIO) ── raw files, no transformation
-  ↓
-Staging (MinIO) ── cleaning, type casting, joins, code translations (dbt + DuckDB)
-  ↓
-Final (MinIO) ── unified and enriched tables ready for BI queries (dbt + DuckDB)
-  ↓
-Hive Metastore ── catalog for raw, staging and final layers (registered through Trino)
-  ↓
-Trino ── SQL engine that queries MinIO via Hive Metastore
-  ↓
-Superset ── BI dashboards connected to Trino
-```
+
+| Layer | What happens |
+|---|---|
+| Raw | Source files as downloaded (Parquet, JSON Lines, CSV), no transformation |
+| Staging | Cleaning, type casting, code translations, joins with zones and weather |
+| Final | Unified, enriched tables and dashboard marts |
 
 DuckDB is only the engine: it runs inside the Airflow task, reads Parquet/JSON/CSV straight
 from MinIO and streams the result back to MinIO as Parquet. Nothing is stored in DuckDB itself.
