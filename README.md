@@ -11,8 +11,16 @@ End-to-end data lake for NYC taxi trips and weather: **292M trips per year**, Me
 orchestrated by Airflow, transformed by dbt + DuckDB, served through Trino and Superset. Everything runs
 from a fresh clone with `docker compose up`, and every push to `main` is linted, built, tested and deployed.
 
-<!-- TODO: add a Superset dashboard screenshot at docs/img/dashboard.png and uncomment:
-![NYC Taxi dashboard in Superset](docs/img/dashboard.png) -->
+![NYC Taxi dashboard in Superset: KPIs and average trip speed by hour](docs/img/dashboard.png)
+
+<details>
+<summary>More dashboard views</summary>
+
+![Trips by hour and weekday, top pickup zones by revenue and revenue map](docs/img/dashboard-zones.png)
+
+![Share of trips by service and the effect of rain on daily trips](docs/img/dashboard-weather.png)
+
+</details>
 
 ## Highlights
 
