@@ -1,5 +1,6 @@
 # NYC Taxi Data Pipeline
 
+[![Live demo](https://img.shields.io/badge/Live_demo-open_dashboard-2ea44f?logo=apachesuperset&logoColor=white)](https://superset-nyctaxi.useshelfie.com)
 [![CI](https://github.com/vitorbina/nyc-taxi/actions/workflows/ci.yml/badge.svg)](https://github.com/vitorbina/nyc-taxi/actions/workflows/ci.yml)
 ![Airflow](https://img.shields.io/badge/Airflow-3.1-017CEE?logo=apacheairflow&logoColor=white)
 ![dbt](https://img.shields.io/badge/dbt-1.12-FF694B?logo=dbt&logoColor=white)
@@ -10,6 +11,18 @@
 End-to-end data lake for NYC taxi trips and weather: **292M trips per year**, Medallion layers on MinIO,
 orchestrated by Airflow, transformed by dbt + DuckDB, served through Trino and Superset. Everything runs
 from a fresh clone with `docker compose up`, and every push to `main` is linted, built, tested and deployed.
+
+## Live demo
+
+The stack runs on a server. Log in with the read-only account to browse it:
+
+| Service  | URL | User | Password |
+|----------|-----|------|----------|
+| Superset (dashboard) | https://superset-nyctaxi.useshelfie.com | `viewer` | `nyctaxi-demo` |
+| Airflow (pipelines)  | https://airflow-nyctaxi.useshelfie.com  | `viewer` | `nyctaxi-demo` |
+
+`viewer` can only look: in Superset it sees the NYC Taxi dashboard (no SQL Lab, no editing); in
+Airflow it sees the DAGs, runs and logs, but can't trigger runs or read connections and variables.
 
 ![NYC Taxi dashboard in Superset: KPIs and average trip speed by hour](docs/img/dashboard.png)
 
