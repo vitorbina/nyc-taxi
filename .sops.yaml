@@ -1,0 +1,8 @@
+# SOPS: which keys encrypt which files (docs/ci-cd.md, Secrets).
+# Only PUBLIC age keys go here. They can encrypt, not decrypt. The matching private
+# key lives in ~/.config/sops/age/keys.txt, a password manager and the SOPS_AGE_KEY
+# GitHub secret. To add a recipient (e.g. a second admin), append their public key
+# (comma-separated) and run: sops updatekeys deploy/production.enc.env
+creation_rules:
+  - path_regex: ^deploy/.*\.env$
+    age: age1vnqldh9cdu3lavgcfpxapmf6a6p7k8vyd3e2tvej8f4cg9qf8d6qnfu0se
