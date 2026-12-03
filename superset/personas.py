@@ -1,12 +1,15 @@
 """
-Superset side of the access personas (run by scripts/create_personas.sh).
+Superset side of the access personas. Runs on every start of superset-init (after
+the dashboard import) and from scripts/create_personas.sh.
 
 - data_engineer: Alpha + sql_lab. Explores any dataset, builds charts, uses SQL Lab.
 - analyst: Gamma + nyc_taxi_viewer. Only reads the datasets the NYC Taxi dashboard
   uses, so the dashboard works and nothing else is visible; no SQL Lab.
+- viewer: same access as analyst; the public read-only demo login (README).
 
-Idempotent: re-running it recomputes the viewer role from the dashboard (charts and
-native filters) and resets both users' roles and passwords to what .env says.
+A user whose password variable is empty is skipped (a server may only set the
+viewer's). Idempotent: re-running it recomputes the viewer role from the dashboard
+(charts and native filters) and resets each user's roles and password to .env.
 """
 
 import json
@@ -24,6 +27,10 @@ USERS = {
     "analyst": {
         "roles": ["Gamma", VIEWER_ROLE],
         "password_env": "SUPERSET_ANALYST_PASSWORD",
+    },
+    "viewer": {
+        "roles": ["Gamma", VIEWER_ROLE],
+        "password_env": "SUPERSET_VIEWER_PASSWORD",
     },
 }
 
@@ -64,7 +71,8 @@ with app.app_context():
     for username, spec in USERS.items():
         password = os.environ.get(spec["password_env"])
         if not password:
-            raise SystemExit(f"{spec['password_env']} is not set (it comes from .env)")
+            print(f"{username}: skipped ({spec['password_env']} is not set)")
+            continue
         roles = [sm.find_role(name) for name in spec["roles"]]
         user = sm.find_user(username=username)
         if user is None:

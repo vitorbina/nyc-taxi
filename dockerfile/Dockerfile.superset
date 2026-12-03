@@ -11,4 +11,7 @@ COPY superset/superset_config.py /app/pythonpath/superset_config.py
 COPY dashboards/nyc_taxi_overview /dashboards/src/nyc_taxi_overview
 RUN cd /dashboards/src && \
     /app/.venv/bin/python -m zipfile -c /dashboards/nyc_taxi_overview.zip nyc_taxi_overview/
+# superset-init runs it after the import: roles and users (viewer included) come back
+# on a server rebuilt from scratch, instead of being created by hand
+COPY superset/personas.py /app/personas.py
 USER superset

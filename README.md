@@ -20,9 +20,11 @@ The stack runs on a server. Log in with the read-only account to browse it:
 |----------|-----|------|----------|
 | Superset (dashboard) | https://superset-nyctaxi.useshelfie.com | `viewer` | `nyctaxi-demo` |
 | Airflow (pipelines)  | https://airflow-nyctaxi.useshelfie.com  | `viewer` | `nyctaxi-demo` |
+| MinIO (data lake)    | https://minio-nyctaxi.useshelfie.com    | `viewer` | `nyctaxi-demo` |
 
 `viewer` can only look: in Superset it sees the NYC Taxi dashboard (no SQL Lab, no editing); in
-Airflow it sees the DAGs, runs and logs, but can't trigger runs or read connections and variables.
+Airflow it sees the DAGs, runs and logs, but can't trigger runs or read connections and variables;
+in MinIO it browses the lake's Parquet files (raw, staging, final) but can't change anything.
 
 ![NYC Taxi dashboard in Superset: KPIs and average trip speed by hour](docs/img/dashboard.png)
 

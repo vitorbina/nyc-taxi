@@ -64,9 +64,21 @@ Only data and state live in volumes.
 
 ## Public URLs
 
-Only **Superset** (container port 8088) and **Airflow** (8080) are published, through Dokploy → Domains (Traefik). Trino has no authentication and MinIO holds the lake, so both stay on the internal Docker network. All published host ports are bound to `127.0.0.1`.
+Only **Superset**, **Airflow** and the **MinIO console** are published, through Dokploy → Domains (Traefik). The MinIO S3 API (9000) stays internal, and so does Trino, which has no authentication. All published host ports are bound to `127.0.0.1`.
 
-The current domains are Dokploy's generated test hosts (`*.sslip.io`), which are HTTP only. For anything beyond testing, point a real subdomain at the server, set it as the host in Domains and turn on HTTPS: Dokploy issues the Let's Encrypt certificate. Domain changes apply on the next deploy.
+| Service | URL | Dokploy Domains: service / container port |
+|---|---|---|
+| Superset | https://superset-nyctaxi.useshelfie.com | `superset` / 8088 |
+| Airflow | https://airflow-nyctaxi.useshelfie.com | `airflow-webserver` / 8080 |
+| MinIO console | https://minio-nyctaxi.useshelfie.com | `minio` / 9001 |
+
+Each one has a read-only `viewer` login for the demo, set on every start by the init containers from `AIRFLOW_VIEWER_PASSWORD`, `SUPERSET_VIEWER_PASSWORD` and `MINIO_VIEWER_PASSWORD`, so a server rebuilt from scratch gets them back. (Airflow's user itself is declared in `SIMPLE_AUTH_MANAGER_USERS`; `airflow-init` writes its password into the passwords file before the other containers start.) The MinIO viewer can browse and download the lake bucket, nothing else.
+
+The DNS records are on Cloudflare, **proxied** (orange cloud): browsers talk HTTPS to Cloudflare, which serves its Universal SSL certificate for `*.useshelfie.com` and forwards to the server. Domain changes in Dokploy apply on the next deploy.
+
+**Use one-level names.** A wildcard certificate covers exactly one label: `*.useshelfie.com` matches `superset-nyctaxi.useshelfie.com` but not `superset.nyctaxi.useshelfie.com`. The two-level name was the first attempt, and browsers failed with `ERR_SSL_VERSION_OR_CIPHER_MISMATCH`: Cloudflare had no certificate to offer for it. Hence the hyphen. (Two-level names need Cloudflare Advanced Certificate Manager, a paid add-on.)
+
+Before the real domains, Dokploy's generated test hosts (`*.sslip.io`, HTTP only) were used. They're gone.
 
 ## Operating the server (no SSH)
 
@@ -91,4 +103,5 @@ Dokploy → compose service → **General → Open Terminal** opens a shell in a
 | `Build the images` fails with `digest mismatch` on every Hive jar, all with the same digest | The download returned an error page instead of the jar. Maven Central intermittently served one to GitHub runners. | The jars come from Google's Maven Central mirror. `ADD --checksum` still pins the exact files, so a wrong download can never get into an image. |
 | Deploy job green, but no new deployment in Dokploy | The call wasn't rejected with a 4xx/5xx (see the webhook note above). | The job prints Dokploy's response. A real deploy answers `{"success":true,"message":"Deployment queued",...}`. |
 | DAGs disappear (`is_stale: True`) after a deploy | A bind mount pointed at the re-cloned folder. | Code is in the images now (see above). |
+| `ERR_SSL_VERSION_OR_CIPHER_MISMATCH` on a new subdomain | Two-level name (`a.b.useshelfie.com`): Cloudflare's `*.useshelfie.com` certificate doesn't cover it. | Use a one-level name (`a-b.useshelfie.com`). See Public URLs. |
 | Tasks fail with empty log files | Airflow containers with different JWT secrets. | One shared `airflow.cfg` (`AIRFLOW_CONFIG` on the state volume). |

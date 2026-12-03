@@ -27,7 +27,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 echo "==> Superset"
 docker exec -i \
-    -e SUPERSET_ENGINEER_PASSWORD -e SUPERSET_ANALYST_PASSWORD \
+    -e SUPERSET_ENGINEER_PASSWORD -e SUPERSET_ANALYST_PASSWORD -e SUPERSET_VIEWER_PASSWORD \
     nyc_superset python - < "$SCRIPT_DIR/../superset/personas.py" 2>/dev/null
 
 echo "==> MinIO"
