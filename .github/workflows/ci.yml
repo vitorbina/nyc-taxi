@@ -35,6 +35,9 @@ jobs:
       # The real .env never leaves the machine; the example has every variable
       - name: Create .env from the example
         run: cp .env.example .env
+      # Names are plain text in the SOPS file: no key needed, so it runs on PRs too
+      - name: Production env has every variable
+        run: bash scripts/ci/check_env_names.sh
       # -f docker-compose.yml, like the server (Dokploy): without it compose would also
       # load docker-compose.override.yml, which only binds the code for local development
       - name: docker compose config
@@ -49,7 +52,8 @@ jobs:
             --entrypoint bash nyc-taxi-airflow-scheduler \
             /ci/check_airflow.sh
 
-  # CD: after both checks pass on main, ask the Dokploy API to deploy the compose service.
+  # CD: after both checks pass on main, send the production env (decrypted from
+  # deploy/production.enc.env with SOPS) to Dokploy, then ask it to deploy.
   # Dokploy's Autodeploy stays OFF, so only a green CI deploys (its webhook URL only
   # works with Autodeploy ON, which would also deploy every push without waiting for CI).
   deploy:
@@ -57,17 +61,75 @@ jobs:
     needs: [lint, stack]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    env:
+      DOKPLOY_URL: ${{ vars.DOKPLOY_URL }}
+      COMPOSE_ID: ${{ vars.DOKPLOY_COMPOSE_ID }}
+      API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
     steps:
-      - name: Trigger the Dokploy deploy
+      - name: Check the deploy secrets
+        id: secrets
         env:
-          DOKPLOY_URL: ${{ vars.DOKPLOY_URL }}
-          COMPOSE_ID: ${{ vars.DOKPLOY_COMPOSE_ID }}
-          API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          HAS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY != '' }}
         run: |
           if [ -z "$API_KEY" ]; then
             echo "::notice::DOKPLOY_API_KEY not set; skipping deploy"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if [ "$HAS_AGE_KEY" != true ]; then
+            echo "::error::SOPS_AGE_KEY not set: can't decrypt the production env"
+            exit 1
+          fi
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7.0.1
+        if: steps.secrets.outputs.deploy == 'true'
+
+      # Pinned version, and the binary must match the checksum published with the release
+      - name: Install SOPS
+        if: steps.secrets.outputs.deploy == 'true'
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/sops" \
+            https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.amd64
+          echo "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b  $RUNNER_TEMP/sops" \
+            | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/sops"
+
+      # Same as pasting the .env in Dokploy → Environment, which this overwrites:
+      # the encrypted file in git is the source of truth for production values
+      - name: Send the production env to Dokploy
+        if: steps.secrets.outputs.deploy == 'true'
+        env:
+          SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
+        run: |
+          plain="$RUNNER_TEMP/production.env"
+          "$RUNNER_TEMP/sops" decrypt deploy/production.enc.env > "$plain"
+          # Only the age key is masked automatically: hide every decrypted value too
+          while IFS='=' read -r name value || [ -n "$name" ]; do
+            if [ -n "$value" ]; then echo "::add-mask::$value"; fi
+          done < <(grep -E '^[A-Z]' "$plain")
+          count=$(grep -cE '^[A-Z]' "$plain")
+          jq -n --arg id "$COMPOSE_ID" --rawfile env "$plain" '{composeId: $id, env: $env}' \
+            > "$RUNNER_TEMP/body.json"
+          rm "$plain"
+          # The response carries the saved env back: keep it out of the log
+          code=$(curl --silent --show-error -o "$RUNNER_TEMP/response.json" -w '%{http_code}' \
+            -X POST "$DOKPLOY_URL/api/compose.saveEnvironment" \
+            -H "Content-Type: application/json" \
+            -H "x-api-key: $API_KEY" \
+            -d @"$RUNNER_TEMP/body.json")
+          rm "$RUNNER_TEMP/body.json"
+          message=$(jq -r '.message // empty' "$RUNNER_TEMP/response.json" 2>/dev/null | head -c 300 || true)
+          rm -f "$RUNNER_TEMP/response.json"
+          if [ "$code" != 200 ]; then
+            echo "::error::compose.saveEnvironment answered HTTP $code: $message"
+            exit 1
+          fi
+          echo "Production env saved in Dokploy ($count variables)"
+
+      - name: Trigger the Dokploy deploy
+        if: steps.secrets.outputs.deploy == 'true'
+        run: |
           # --fail-with-body: a 4xx/5xx fails the job and still prints Dokploy's message
           curl --fail-with-body --silent --show-error -X POST "$DOKPLOY_URL/api/compose.deploy" \
             -H "Content-Type: application/json" \

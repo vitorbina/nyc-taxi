@@ -46,7 +46,7 @@ in MinIO it browses the lake's Parquet files (raw, staging, final) but can't cha
 | **Correctness** | Reconciled against the Spark output: identical row counts in every table, **1 trip out of 292M** differs (a DST edge case where DuckDB is the correct one) |
 | **Data quality gates** | Raw files, staging and marts are tested by dbt; a table only reaches the catalog and the dashboards if its tests pass |
 | **Incremental by month** | Each run rebuilds only the months whose source changed, with a full refresh still available |
-| **CI/CD** | GitHub Actions runs Ruff, builds every image and checks DAGs + dbt inside the built image; only a green CI deploys (Dokploy API) |
+| **CI/CD** | GitHub Actions runs Ruff, builds every image and checks DAGs + dbt inside the built image; only a green CI deploys (Dokploy API), with the production secrets versioned in git, encrypted with SOPS + age |
 | **Access control** | `data_engineer` and `analyst` personas across Airflow, Superset and MinIO |
 
 Full benchmark and methodology: [Spark → dbt + DuckDB](#spark--dbt--duckdb).

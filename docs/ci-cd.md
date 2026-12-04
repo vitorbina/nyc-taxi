@@ -6,10 +6,13 @@ Every push to `main` is checked by GitHub Actions and, only if every check passe
 push to main
   └─ GitHub Actions (.github/workflows/ci.yml)
        ├─ lint   ruff check + ruff format --check
-       ├─ stack  compose config → build every image → DAG import + dbt parse inside the built Airflow image
+       ├─ stack  production env names = .env.example → compose config → build every image
+       │         → DAG import + dbt parse inside the built Airflow image
        └─ deploy (needs lint + stack, push to main only)
+            ├─ sops decrypt deploy/production.enc.env  (key: SOPS_AGE_KEY secret)
+            ├─ POST {DOKPLOY_URL}/api/compose.saveEnvironment  (the env, like pasting it in Environment)
             └─ POST {DOKPLOY_URL}/api/compose.deploy
-                 └─ Dokploy: re-clone the repo, docker compose -f docker-compose.yml up -d --build
+                 └─ Dokploy: re-clone the repo, write .env, docker compose -f docker-compose.yml up -d --build
                       └─ compose recreates only the services whose image or config changed
 ```
 
@@ -26,13 +29,14 @@ A newer push to the same branch cancels the run still in progress (`concurrency`
 | Where | Name | What |
 |---|---|---|
 | GitHub → Settings → Secrets and variables → Actions → **Secrets** | `DOKPLOY_API_KEY` | Dokploy API key (Profile → API/CLI Keys), scoped to the organization that owns the project. Nobody can read it back, and Actions masks it in logs. |
+| same page → **Secrets** | `SOPS_AGE_KEY` | The age private key (`AGE-SECRET-KEY-1...`) that decrypts `deploy/production.enc.env`. See [Production secrets](#production-secrets-sops). |
 | same page → **Variables** | `DOKPLOY_URL` | Dokploy panel base URL |
 | same page → **Variables** | `DOKPLOY_COMPOSE_ID` | ID of the compose service (the last part of its URL in the panel) |
-| Dokploy → project → compose service → **Environment** | the app's `.env` | Every variable in `.env.example`, with production values. Dokploy writes it next to `docker-compose.yml` at deploy time. It is never committed. |
+| `deploy/production.enc.env` (in git, encrypted) | the app's production `.env` | Every variable in `.env.example`, with production values. The deploy job sends it to Dokploy → **Environment**, and Dokploy writes it next to `docker-compose.yml`. |
 
 On the Dokploy service: provider GitHub, branch `main`, compose path `./docker-compose.yml`, **Autodeploy OFF**.
 
-Without `DOKPLOY_API_KEY` (a fork, for example) the deploy job prints a notice and exits successfully.
+Without `DOKPLOY_API_KEY` (a fork, for example) the deploy job prints a notice and exits successfully. With it but without `SOPS_AGE_KEY`, the job fails: deploying without the production env would be worse.
 
 ### Why the API and not the webhook URL
 
@@ -45,6 +49,46 @@ Dokploy's webhook URL is meant to be called by GitHub itself. It reads the branc
 3. Delete the old key in Dokploy.
 
 When a key expires, the next deploy job fails with Dokploy's error, so it shows up right away.
+
+## Production secrets (SOPS)
+
+The production `.env` lives in git, encrypted with [SOPS](https://github.com/getsops/sops) and [age](https://github.com/FiloSottile/age): `deploy/production.enc.env`. SOPS encrypts each **value** and leaves the **names** readable, so a diff shows which variable changed, never its value:
+
+```
+MINIO_ROOT_PASSWORD=ENC[AES256_GCM,data:gLQX...,type:str]
+```
+
+| Key | Where it lives | What it does |
+|---|---|---|
+| age **public** key (`age1...`) | `.sops.yaml`, in git | Encrypts. Anyone can see it; it can't decrypt anything. |
+| age **private** key (`AGE-SECRET-KEY-1...`) | the admin's `~/.config/sops/age/keys.txt`, a password manager, the `SOPS_AGE_KEY` GitHub secret | Decrypts. Whoever has it reads every production value. |
+
+GitHub secrets can't be read back, so the password manager copy is the backup: if the private key is lost everywhere else, the encrypted file can't be opened by anyone.
+
+**The encrypted file is the source of truth.** Every deploy overwrites Dokploy → Environment with it, so a value changed only in the Dokploy panel is reverted on the next deploy. Treat that screen as read-only.
+
+### Changing a value
+
+Tools: `sops` 3.13.3 and `age` 1.3.2.
+
+```bash
+sops edit deploy/production.enc.env      # opens decrypted in $EDITOR, re-encrypts on save
+git commit -am "Change <VARIABLE>" && git push   # CI sends the new env to Dokploy and deploys
+```
+
+`sops decrypt deploy/production.enc.env | cut -d= -f1` lists the names without the values.
+
+A new variable goes into `.env.example` **and** the encrypted file in the same commit: the `stack` job compares their names (`scripts/ci/check_env_names.sh`, no key needed) and fails when they differ.
+
+**Values read only once.** `POSTGRES_*_PASSWORD` is only used when the database volume is created. To rotate one, change it in the database first (`ALTER USER ... PASSWORD ...`), then in the file, or Airflow, Hive or Superset lose their connection. `SUPERSET_SECRET_KEY` encrypts the database connections Superset has saved: rotating it needs `superset re-encrypt-secrets` with the previous key.
+
+### Adding a person, or replacing the key
+
+1. The new person runs `age-keygen -o ~/.config/sops/age/keys.txt` and shares only the public key.
+2. Add it to `.sops.yaml` (comma-separated after the existing one).
+3. `sops updatekeys deploy/production.enc.env`, then commit both files.
+
+To replace a compromised key, do the same with a new key, remove the old one from `.sops.yaml`, update the `SOPS_AGE_KEY` secret, and **rotate the values** too: the old key still opens the file's previous versions in git history.
 
 ## Images are the deploy artifact
 
