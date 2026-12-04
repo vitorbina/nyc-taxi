@@ -113,16 +113,17 @@ jobs:
             > "$RUNNER_TEMP/body.json"
           rm "$plain"
           # The response carries the saved env back: keep it out of the log
-          code=$(curl --silent --show-error -o "$RUNNER_TEMP/response.json" -w '%{http_code}' \
+          # --max-time: a server that's down fails the job in a minute instead of hanging
+          code=$(curl --silent --show-error --max-time 60 -o "$RUNNER_TEMP/response.json" -w '%{http_code}' \
             -X POST "$DOKPLOY_URL/api/compose.saveEnvironment" \
             -H "Content-Type: application/json" \
             -H "x-api-key: $API_KEY" \
-            -d @"$RUNNER_TEMP/body.json")
+            -d @"$RUNNER_TEMP/body.json") || true   # timeout/no connection: code 000, handled below
           rm "$RUNNER_TEMP/body.json"
           message=$(jq -r '.message // empty' "$RUNNER_TEMP/response.json" 2>/dev/null | head -c 300 || true)
           rm -f "$RUNNER_TEMP/response.json"
           if [ "$code" != 200 ]; then
-            echo "::error::compose.saveEnvironment answered HTTP $code: $message"
+            echo "::error::compose.saveEnvironment failed (HTTP ${code:-none, no response}): $message"
             exit 1
           fi
           echo "Production env saved in Dokploy ($count variables)"
@@ -131,7 +132,7 @@ jobs:
         if: steps.secrets.outputs.deploy == 'true'
         run: |
           # --fail-with-body: a 4xx/5xx fails the job and still prints Dokploy's message
-          curl --fail-with-body --silent --show-error -X POST "$DOKPLOY_URL/api/compose.deploy" \
+          curl --fail-with-body --silent --show-error --max-time 60 -X POST "$DOKPLOY_URL/api/compose.deploy" \
             -H "Content-Type: application/json" \
             -H "x-api-key: $API_KEY" \
             -d "{\"composeId\": \"$COMPOSE_ID\"}"
