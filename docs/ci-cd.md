@@ -8,6 +8,7 @@ push to main
        ├─ lint   ruff check + ruff format --check
        ├─ stack  production env names = .env.example → compose config → build every image
        │         → DAG import + dbt parse inside the built Airflow image
+       │         → stack up with .env.example values, wait until healthy (scripts/ci/check_stack_up.sh)
        └─ deploy (needs lint + stack, push to main only)
             ├─ sops decrypt deploy/production.enc.env  (key: SOPS_AGE_KEY secret)
             ├─ POST {DOKPLOY_URL}/api/compose.saveEnvironment  (the env, like pasting it in Environment)
@@ -21,6 +22,15 @@ push to main
 | push to `main` | ✓ | ✓ | ✓ (if both pass) |
 | pull request | ✓ | ✓ | skipped |
 | manual run (Actions → CI → Run workflow) | ✓ | ✓ | skipped |
+
+The stack-up check starts every service on the runner and passes only when:
+- `minio-init`, `airflow-init` and `superset-init` exited 0;
+- MinIO, Trino, Airflow (scheduler + DAG processor) and Superset report healthy;
+- Trino lists the schemas of the `hive` catalog, so the metastore and MinIO are wired;
+- Superset has the dashboards, and Airflow has every DAG the image parses, with no import errors;
+- the `viewer` login works on Superset, Airflow and the MinIO console.
+
+On failure it prints `docker compose ps -a` and the logs of the services still pending. The lake is empty on the runner, so nothing runs a DAG. To run it locally on a machine without the stack up: `cp .env.example .env && docker compose -f docker-compose.yml build && bash scripts/ci/check_stack_up.sh`. The host ports can be changed through `SUPERSET_PORT`, `AIRFLOW_PORT`, `MINIO_PORT`, `MINIO_CONSOLE_PORT` and `TRINO_PORT`.
 
 A newer push to the same branch cancels the run still in progress (`concurrency`). The workflow token is read-only (`permissions: contents: read`).
 

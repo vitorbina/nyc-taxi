@@ -51,6 +51,12 @@ jobs:
             -v "$PWD/scripts/ci:/ci:ro" \
             --entrypoint bash nyc-taxi-airflow-scheduler \
             /ci/check_airflow.sh
+      # Building isn't enough: start every service and wait until it's healthy and
+      # usable (init services exit 0, Trino reads Hive, dashboards and DAGs loaded,
+      # viewer logins work). Same images and .env.example values, nothing deployed.
+      - name: Stack comes up healthy
+        timeout-minutes: 20
+        run: bash scripts/ci/check_stack_up.sh
 
   # CD: after both checks pass on main, send the production env (decrypted from
   # deploy/production.enc.env with SOPS) to Dokploy, then ask it to deploy.
