@@ -46,7 +46,7 @@ in MinIO it browses the lake's Parquet files (raw, staging, final) but can't cha
 | **Correctness** | Reconciled against the Spark output: identical row counts in every table, **1 trip out of 292M** differs (a DST edge case where DuckDB is the correct one) |
 | **Data quality gates** | Raw files, staging and marts are tested by dbt; a table only reaches the catalog and the dashboards if its tests pass |
 | **Incremental by month** | Each run rebuilds only the months whose source changed, with a full refresh still available |
-| **CI/CD** | GitHub Actions runs Ruff, builds every image and checks DAGs + dbt inside the built image; only a green CI deploys (Dokploy API), with the production secrets versioned in git, encrypted with SOPS + age |
+| **CI/CD** | GitHub Actions runs Ruff, builds every image, checks DAGs + dbt inside the built image and brings the whole stack up until every service is healthy; only a green CI deploys (Dokploy API), with the production secrets versioned in git, encrypted with SOPS + age |
 | **Access control** | `data_engineer` and `analyst` personas across Airflow, Superset and MinIO |
 
 Full benchmark and methodology: [Spark → dbt + DuckDB](#spark--dbt--duckdb).
@@ -121,8 +121,8 @@ Open `.env` and replace all `changeme` values. MinIO has minimum requirements:
 - `MINIO_ROOT_PASSWORD` — at least 8 characters
 
 ```bash
-# initial setup (JDBC driver, Hive config, MinIO bucket)
-sudo ./setup.sh
+# initial setup: starts MinIO and creates the lake bucket
+./setup.sh
 
 # start the infrastructure
 docker compose up -d
@@ -168,12 +168,19 @@ Besides the admins, two personas are set up with each tool's own access control:
 | MinIO | read/write on the lake bucket only (no admin, no other buckets) | no user |
 
 The Airflow user comes from `docker-compose.yml`; its password is in the same generated file as the
-admin's. The Superset and MinIO users are created, after the dashboards are imported, by:
+admin's. The Superset users are created on every start by `superset-init` (`superset/personas.py`;
+a user whose password is empty in `.env` is skipped). The MinIO `data_engineer` is created, and
+every password reset to `.env`, by:
 
 ```bash
 set -a; source .env; set +a      # SUPERSET_ENGINEER_PASSWORD, SUPERSET_ANALYST_PASSWORD, MINIO_ENGINEER_PASSWORD
 ./scripts/create_personas.sh     # idempotent: re-running resets roles and passwords to .env
 ```
+
+A third, read-only `viewer` (the [Live demo](#live-demo) login) is created on every start in all three
+tools by the init services, with the passwords `AIRFLOW_VIEWER_PASSWORD`, `SUPERSET_VIEWER_PASSWORD`
+and `MINIO_VIEWER_PASSWORD`. Leave one empty to skip that user (Airflow then generates a random
+password, like the admin's).
 
 ## Loading data
 
@@ -218,7 +225,7 @@ After the initial load, the pipeline runs end-to-end on its own — ingestion on
 
 ## CI/CD and deployment
 
-Every push to `main` runs lint, builds every image and checks the DAGs and dbt inside the built Airflow image (GitHub Actions); only then does it deploy to a Dokploy server through its API. Code and config are built into the images, so a deploy ships one immutable artifact; locally, `docker-compose.override.yml` binds the Airflow code back for editing without rebuilds. Setup, secrets, server operation and troubleshooting: [docs/ci-cd.md](docs/ci-cd.md).
+Every push to `main` runs lint, builds every image, checks the DAGs and dbt inside the built Airflow image and starts the whole stack, waiting until every service is healthy and the viewer logins work (GitHub Actions); only then does it deploy to a Dokploy server through its API. Code and config are built into the images, so a deploy ships one immutable artifact; locally, `docker-compose.override.yml` binds the Airflow code back for editing without rebuilds. Setup, secrets, server operation and troubleshooting: [docs/ci-cd.md](docs/ci-cd.md).
 
 ## Project structure
 
@@ -234,6 +241,7 @@ airflow/
     hive.py              Hive Metastore table registration through Trino
     s3.py                MinIO helpers (boto3)
     paths.py             S3 path construction helpers
+    fixed_passwords.py   pins the Airflow viewer's password to .env (run by airflow-init)
 dbt/
   models/staging/        raw → staging, one model per table (+ tests in _*__models.yml)
   models/intermediate/   int_*_clean: trip quality rules (ephemeral, inlined as CTEs)
@@ -245,8 +253,11 @@ dbt/
   profiles.yml           DuckDB in memory, MinIO credentials from env vars
 dockerfile/
   Dockerfile.airflow     custom Airflow image (Cosmos + dbt in its own virtualenv)
-  Dockerfile.hive        custom Hive image (S3A jars)
-  Dockerfile.superset    custom Superset image (psycopg2 + Trino driver)
+  Dockerfile.hive        custom Hive image (S3A jars, JDBC driver, core-site.xml)
+  Dockerfile.trino       Trino with trino/etc built in
+  Dockerfile.superset    custom Superset image (drivers, config, dashboards ZIP, personas.py)
+hive/
+  core-site.xml          Hive S3A config, built into the image (credentials from the environment)
 trino/
   etc/                   Trino configuration (config, jvm, catalog/hive)
 superset/
@@ -260,13 +271,18 @@ scripts/
   import_dashboards.sh   imports the ZIP into Superset through its API
   deploy_dashboards.sh   deletes and reimports the charts, so chart edits in the YAML take effect
   create_personas.sh     data_engineer / analyst users in Superset and MinIO (see Access personas)
+  ci/                    CI checks: env names, DAG import + dbt parse, stack comes up healthy
 dashboards/
   nyc_taxi_overview/     dashboard YAML files (versioned)
   exports/               generated ZIPs for Superset import (not versioned)
+.github/workflows/ci.yml CI/CD: lint, build, checks, deploy (docs/ci-cd.md)
+deploy/
+  production.enc.env     production .env, encrypted with SOPS + age (.sops.yaml)
+docs/
+  ci-cd.md               CI/CD, deployment, production secrets, troubleshooting
 setup.sh                 initial setup script
-docker-compose.yml       full infrastructure
-hive/
-  core-site.xml          Hive S3A config, built into the image (credentials from the environment)
+docker-compose.yml       full infrastructure (what the server runs)
+docker-compose.override.yml  local development only: binds the Airflow code for editing
 ```
 
 ## Transformations (dbt)
